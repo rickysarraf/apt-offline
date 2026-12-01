@@ -9,7 +9,7 @@ for each_file in *.ui;
 do
 	filename=$(echo $each_file | cut -d "." -f1)
 	echo "Compiling file $each_file into Ui_$filename.py";
-	pyuic6 $each_file -o Ui_$filename.py;
+	pyuic6 $each_file -o Ui_$filename.py || exit 1
 	# Fix PyQt6 API changes in generated files
 	# setTabStopWidth was renamed to setTabStopDistance in PyQt6
 	sed -i 's/\.setTabStopWidth(/.setTabStopDistance(/g' Ui_$filename.py
@@ -19,22 +19,48 @@ do
 done
 
 echo "Compiling Resources files"
-# PyQt6 no longer includes pyrcc6, need to convert qrc file manually or use Qt tools
-# Try to find the resource compiler
+# PyQt6 dropped pyrcc6. Qt's rcc -g python writes a PySide6 import,
+# which is rewritten to PyQt6 below.
+# /usr/bin/rcc on Debian is qtchooser and still defaults to Qt 5, so a
+# bare rcc must not win over the Qt 6 compiler.
+
+compile_with() {
+	if "$@" -g python -o resources_rc.py resources.qrc; then
+		return 0
+	fi
+	rm -f resources_rc.py
+	return 1
+}
+
 RCC_COMPILED=false
-if command -v rcc-qt6 > /dev/null 2>&1; then
-	rcc-qt6 -g python -o resources_rc.py resources.qrc && RCC_COMPILED=true
-elif command -v rcc > /dev/null 2>&1; then
-	rcc -g python -o resources_rc.py resources.qrc && RCC_COMPILED=true
-elif [ -x /usr/lib/qt6/libexec/rcc ]; then
-	/usr/lib/qt6/libexec/rcc -g python -o resources_rc.py resources.qrc && RCC_COMPILED=true
-else
-	echo "Warning: Resource compiler not available, skipping resources compilation"
+if [ -x /usr/lib/qt6/libexec/rcc ] && compile_with /usr/lib/qt6/libexec/rcc; then
+	RCC_COMPILED=true
+elif command -v rcc-qt6 >/dev/null 2>&1 && compile_with rcc-qt6; then
+	RCC_COMPILED=true
+elif [ -x /usr/lib/qt6/bin/rcc ] && compile_with /usr/lib/qt6/bin/rcc; then
+	RCC_COMPILED=true
+elif command -v rcc >/dev/null 2>&1 && QT_SELECT=qt6 rcc -v >/dev/null 2>&1 && compile_with env QT_SELECT=qt6 rcc; then
+	RCC_COMPILED=true
+elif command -v pyside6-rcc >/dev/null 2>&1 && pyside6-rcc resources.qrc -o resources_rc.py; then
+	RCC_COMPILED=true
 fi
 
-# Fix the import to use PyQt6 instead of PySide6 (Qt's rcc generates PySide6 code by default)
-if [ "$RCC_COMPILED" = true ] && [ -f resources_rc.py ]; then
-	sed -i 's/from PySide6 import QtCore/from PyQt6 import QtCore/' resources_rc.py
-	echo "Resources compiled and fixed for PyQt6"
+if [ "$RCC_COMPILED" != true ] || [ ! -s resources_rc.py ]; then
+	echo "error: could not compile resources.qrc into resources_rc.py" >&2
+	echo "Install the Qt 6 resource compiler (Debian: qt6-base-dev-tools)." >&2
+	echo "A bare rcc on PATH is not enough: Debian's /usr/bin/rcc is qtchooser and still looks for Qt 5." >&2
+	rm -f resources_rc.py
+	exit 1
 fi
+
+# rcc -g python and pyside6-rcc both import PySide6.
+sed -i \
+	-e 's/from PySide6 import QtCore/from PyQt6 import QtCore/' \
+	-e 's/from PySide6\.QtCore import/from PyQt6.QtCore import/' \
+	resources_rc.py
+if grep -q 'PySide6' resources_rc.py; then
+	echo "error: resources_rc.py still imports PySide6; the rcc python generator changed" >&2
+	exit 1
+fi
+echo "Resources compiled and fixed for PyQt6"
 echo "Done"
