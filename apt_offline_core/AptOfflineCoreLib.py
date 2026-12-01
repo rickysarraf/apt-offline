@@ -2245,7 +2245,36 @@ def fetcher(args):
         sys.exit(0)
 
 
+# INFO: install skips a file it cannot sync and goes on with the rest, so
+# one bad file does not stop the whole update. Such an error is non-fatal:
+# it is printed when it happens and listed again when install finishes.
+installNonFatalErrors = []
+
+
+def nonFatalError(msg):
+    """Report an install error that skips one file but not the install."""
+    installNonFatalErrors.append(msg)
+    log.err("(non-fatal) " + msg)
+
+
+def reportNonFatalErrors():
+    if installNonFatalErrors:
+        log.err(
+            "%d non-fatal error(s) during install:\n" % len(installNonFatalErrors)
+        )
+        for msg in installNonFatalErrors:
+            log.err("  " + msg)
+
+
 def installer(args):
+    del installNonFatalErrors[:]
+    try:
+        _installer(args)
+    finally:
+        reportNonFatalErrors()
+
+
+def _installer(args):
     class InstallerClass(
         AptOfflineLib.Archiver, AptOfflineLib.Checksum, AptOfflineLib.FileMgmt, LockAPT
     ):
@@ -2430,7 +2459,7 @@ def installer(args):
                     os.chmod(filename, 0o644)
                     log.verbose("Synchronized file to %s\n" % (filename))
                 else:
-                    log.err("Failed to sync file %s\n" % (filename))
+                    nonFatalError("Failed to sync file %s\n" % (filename))
                     try:
                         os.unlink(temp_filename)
                     except OSError:
@@ -2487,7 +2516,7 @@ def installer(args):
                     )
                     sys.exit(1)
             else:
-                log.err(
+                nonFatalError(
                     "I couldn't understand file %s of type %s.\n"
                     % (filename, self.magicMIME.file(archive_file))
                 )
@@ -2501,6 +2530,7 @@ def installer(args):
                     log.msg("[%d/%d]" % (totalSize[0], totalSize[1]))
                 # ENDCHANGE
                 log.verbose("%s file synced to APT.\n" % (filename))
+            return retval
 
         def displayChangelog(self, dataType=None):
             """Takes file or directory as input"""
@@ -2580,8 +2610,8 @@ def installer(args):
                                 data.file.write(zipBugFile.read(filename))
                                 data.file.flush()
                             except (zipfile.BadZipfile, zlib.error):
-                                log.warn(
-                                    "Failed to read archive file: %s\nContinuing with the rest\n"
+                                nonFatalError(
+                                    "Failed to read archive file %s\n"
                                     % (filename)
                                 )
                                 log.verbose(traceback.format_exc())
@@ -2738,7 +2768,7 @@ def installer(args):
                                 )
                     else:
                         # Bad sig.
-                        log.err(
+                        nonFatalError(
                             "%s bad signature. Not syncing because in strict mode.\n"
                             % (localFile)
                         )
@@ -2786,7 +2816,7 @@ def installer(args):
                                 )
                     else:
                         # Bad sig.
-                        log.err(
+                        nonFatalError(
                             "%s bad signature.  Not syncing because in strict mode.\n"
                             % (localFile)
                         )
@@ -2810,6 +2840,20 @@ def installer(args):
                                 % (localFile, checksumItem[0])
                             )
 
+            # A file a signed Release lists, but whose checksum matched no
+            # entry for it, is not synced. Say so instead of dropping it.
+            for localFile in self.lFileList:
+                if localFile in self.lVerifiedWhitelist:
+                    continue
+                if any(
+                    os.path.basename(localFile) == checksumItem[2]
+                    for checksumItem in self.checksumList
+                ):
+                    nonFatalError(
+                        "%s does not match its checksum in Release. Not syncing it.\n"
+                        % (localFile)
+                    )
+
             return self.lVerifiedWhitelist
 
         def installVerifiedList(self, verifiedWhiteList, masterList):
@@ -2822,11 +2866,11 @@ def installer(args):
             for whitelist_item in verifiedWhiteList:
                 for final_item in masterList:
                     if whitelist_item == final_item:
-                        self.magic_check_and_uncompress(
+                        if self.magic_check_and_uncompress(
                             final_item, os.path.basename(final_item)
-                        )
-                        log.success("%s synced.\n" %
-                                    (os.path.basename(final_item)))
+                        ):
+                            log.success("%s synced.\n" %
+                                        (os.path.basename(final_item)))
             return True
 
         def listdir_fullpath(self, d):
