@@ -11,6 +11,12 @@ pysimplesoap
 # On Debian systems, please ensure following packages, or their equivalent
 # are installed
 
-pyqt6-tools
+# pyuic6 comes from pyqt6-dev-tools. PyQt6 has no pyrcc6; the GUI
+# resource compile needs Qt 6 rcc from qt6-base-dev-tools
+# (/usr/lib/qt6/libexec/rcc). /usr/bin/rcc is qtchooser and still
+# defaults to Qt 5.
+python3-pyqt6
+pyqt6-dev-tools
+qt6-base-dev-tools
 man2html-base
 python3-debianbts

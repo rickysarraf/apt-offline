@@ -316,7 +316,7 @@ class AptOfflineQtFetch(QtWidgets.QDialog):
         self.ui.cancelButton.setText("Close")
 
 if __name__ == "__main__":
-    app = QtGui.QApplication(sys.argv)
+    app = QtWidgets.QApplication(sys.argv)
     myapp = AptOfflineQtFetch()
     myapp.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())

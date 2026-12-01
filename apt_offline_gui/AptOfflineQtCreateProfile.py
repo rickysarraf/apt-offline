@@ -187,7 +187,7 @@ class AptOfflineQtCreateProfile(QtWidgets.QDialog):
 
 
 if __name__ == "__main__":
-    app = QtGui.QApplication(sys.argv)
+    app = QtWidgets.QApplication(sys.argv)
     myapp = AptOfflineQtCreateProfile()
     myapp.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())

@@ -188,7 +188,7 @@ class AptOfflineQtInstall(QtWidgets.QDialog):
 
 
 if __name__ == "__main__":
-        app = QtGui.QApplication(sys.argv)
+        app = QtWidgets.QApplication(sys.argv)
         myapp = AptOfflineQtInstall()
         myapp.show()
-        sys.exit(app.exec_())
+        sys.exit(app.exec())
