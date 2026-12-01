@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 from apt_offline_core import AptOfflineLib
 from apt_offline_core.AptOfflineLib import AptOfflineErrors, AptOfflineLibShutilError
+import re
 import zlib
 import argparse
 import traceback
@@ -660,6 +661,167 @@ class AptManip(ExecCmd):
                 return False
 
 
+def parsePrintUris(text):
+    """Map each InRelease URI to apt's local file name.
+
+    Input is `apt-get --print-uris update` output, one item per line:
+    'URI' FILENAME SIZE [HASH]. The file name is apt's own (escaped)
+    name for this machine, the same one `set` recorded.
+    """
+    uris = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].startswith("'"):
+            continue
+        uri = parts[0].strip("'")
+        if uri.endswith("/InRelease"):
+            uris[uri] = parts[1]
+    return uris
+
+
+def parseIndexTargets(text):
+    """Map each Base-URI to its Signed-By value.
+
+    Input is `apt-get indextargets` output: deb822 records separated
+    by blank lines. A continuation line (leading space) belongs to the
+    field above it, which is how an embedded key is printed. The value
+    is "" when the source has no Signed-By, and None when two targets
+    of one Base-URI disagree.
+    """
+    signedBy = {}
+    for record in re.split(r"\n\s*\n", text):
+        fields = {}
+        key = None
+        for line in record.splitlines():
+            if line[:1] in (" ", "\t") and key:
+                fields[key] += "\n" + line.strip()
+            elif ":" in line:
+                key, value = line.split(":", 1)
+                fields[key] = value.strip()
+        base = fields.get("Base-URI")
+        if not base:
+            continue
+        value = fields.get("Signed-By", "")
+        if base in signedBy and signedBy[base] != value:
+            signedBy[base] = None
+        else:
+            signedBy.setdefault(base, value)
+    return signedBy
+
+
+def buildSignedByMap(printUrisText, indexTargetsText):
+    """Map each payload InRelease file name to its source's Signed-By.
+
+    Joins on exact strings: URI == Base-URI + "InRelease". Nothing is
+    derived from the download machine. apt's file name drops the scheme
+    and any user:pass@, so two sources can share one file name. If
+    their Signed-By values differ, the value is None, as for two
+    targets of one Base-URI that disagree.
+    """
+    uris = parsePrintUris(printUrisText)
+    result = {}
+    for base, value in parseIndexTargets(indexTargetsText).items():
+        name = uris.get(base + "InRelease")
+        if not name:
+            continue
+        if name in result and result[name] != value:
+            result[name] = None
+        else:
+            result.setdefault(name, value)
+    return result
+
+
+def signedByKeyrings(value):
+    """Return the keyring paths in a Signed-By value.
+
+    None means apt-offline cannot use it as keyring files: no
+    Signed-By, an embedded key, or fingerprints.
+    """
+    if not value or "BEGIN PGP" in value:
+        return None
+    items = [i for i in re.split(r"[,\s]+", value) if i]
+    if not items or not all(i.startswith("/") for i in items):
+        return None
+    return items
+
+
+def aptSignedByMap():
+    """Ask this machine's apt which keyring signs which repository.
+
+    Returns {payload InRelease file name: Signed-By value}, or None
+    when apt cannot be asked.
+    """
+    def run(cmd):
+        return subprocess.run(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            universal_newlines=True, errors="replace", check=True,
+        ).stdout
+
+    try:
+        # --print-uris writes nothing, so it does not need the lists
+        # lock; NoLocking keeps it from waiting on one.
+        printUris = run(["apt-get", "-q", "-o", "Debug::NoLocking=true",
+                         "--print-uris", "update"])
+        indexTargets = run(["apt-get", "indextargets"])
+    except (OSError, subprocess.CalledProcessError) as e:
+        detail = str(e)
+        stderr = getattr(e, "stderr", None)
+        if stderr and stderr.strip():
+            detail += ": " + " ".join(stderr.strip().splitlines()[-3:])
+        log.warn(
+            "Could not read Signed-By from apt (%s). Verifying every "
+            "repository against trusted.gpg.d and --extra-keyring only.\n"
+            % (detail)
+        )
+        return None
+    return buildSignedByMap(printUris, indexTargets)
+
+
+def payloadKeyrings(signedByMap, localFile):
+    """Signed-By keyrings for a payload InRelease/Release.gpg.
+
+    None means: verify against trusted.gpg.d + --extra-keyring.
+    """
+    if signedByMap is None:
+        return None
+    name = os.path.basename(localFile)
+    for suffix in ("_InRelease", "_Release.gpg"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)] + "_InRelease"
+            break
+    if name not in signedByMap:
+        log.warn(
+            "%s matches no apt source on this machine. Verifying "
+            "it against trusted.gpg.d and --extra-keyring only.\n"
+            % (os.path.basename(localFile))
+        )
+        return None
+    value = signedByMap[name]
+    if value == "":
+        return None
+    keyrings = signedByKeyrings(value)
+    if keyrings is None:
+        log.warn(
+            "%s: Signed-By is not a list of keyring files "
+            "(fingerprints, an embedded key, or conflicting "
+            "sources). Verifying it against trusted.gpg.d and "
+            "--extra-keyring only.\n" % (os.path.basename(localFile))
+        )
+        return None
+    for path in keyrings:
+        if not os.access(path, os.R_OK):
+            log.warn(
+                "%s: Signed-By keyring %s is missing or unreadable. "
+                "apt would reject this repository too.\n"
+                % (os.path.basename(localFile), path)
+            )
+    log.msg(
+        "%s: verifying with Signed-By %s\n"
+        % (os.path.basename(localFile), ", ".join(keyrings))
+    )
+    return keyrings
+
+
 class APTVerifySigs(ExecCmd):
     def __init__(self, gpgv=None, keyring=None, Simulate=False):
         """
@@ -729,15 +891,18 @@ class APTVerifySigs(ExecCmd):
                         )
                         self.opts.extend(["--keyring", eachGPG])
 
+        self.extraOpts = []
         if keyring:
             for eachKeyring in keyring:
                 self._addExtraKeyring(eachKeyring)
 
-        if len(self.opts) == 1:
+        if len(self.opts) == 1 and not self.extraOpts:
             log.err(
                 "No valid keyring paths found in: %s\n" % (
                     ", ".join(self.defaultPaths))
             )
+        self.opts.extend(self.extraOpts)
+        self.sourceOpts = {}
 
     def _addExtraKeyring(self, path):
         """Add a keyring the user named with --extra-keyring.
@@ -757,26 +922,57 @@ class APTVerifySigs(ExecCmd):
         else:
             log.err("Extra keyring path %s not found\n" % (path))
 
-    def _addOneKeyring(self, path):
+    def _addOneKeyring(self, path, opts=None):
+        if opts is None:
+            opts = self.extraOpts
         if path.endswith(".asc"):
-            self.DearmorSig(path)
+            self.DearmorSig(path, opts)
         else:
             log.verbose(
                 "Adding %s to the apt-offline keyring\n" % (path))
-            self.opts.extend(["--keyring", path])
+            opts.extend(["--keyring", path])
 
-    def DearmorSig(self, asciiSig):
+    def DearmorSig(self, asciiSig, opts=None):
+        if opts is None:
+            opts = self.opts
         gpgCmd = []
         gpgKeyringFile = tempfile.mktemp()
         gpgCmd.append("/usr/bin/gpg")
         gpgCmd.extend(["--output", gpgKeyringFile])
         gpgCmd.extend(["--dearmor", asciiSig])
         if self.ExecSystemCmd(gpgCmd, None):
-            self.opts.extend(["--keyring", gpgKeyringFile])
+            opts.extend(["--keyring", gpgKeyringFile])
         else:
-            log.error("Failed to dearmor gpg signature file %s\n", (asciiSig))
+            log.err("Failed to dearmor gpg signature file %s\n" % (asciiSig))
 
-    def VerifySig(self, signature_file, signed_file):
+    def _optsFor(self, keyrings):
+        """gpgv options for one repository.
+
+        None: the global set (trusted.gpg.d + --extra-keyring).
+        A list: only those Signed-By keyrings, plus --extra-keyring.
+        Returns None when none of the Signed-By keyrings could be
+        loaded: gpgv given no --keyring falls back to the user's
+        trustedkeys.kbx, so the caller must reject instead.
+        """
+        if keyrings is None:
+            return self.opts
+        key = tuple(keyrings)
+        if key not in self.sourceOpts:
+            opts = ["--ignore-time-conflict"]
+            for path in keyrings:
+                self._addOneKeyring(path, opts)
+            if "--keyring" not in opts:
+                log.err(
+                    "No Signed-By keyring could be loaded from %s. "
+                    "Rejecting, as apt would.\n" % (", ".join(keyrings))
+                )
+                opts = None
+            else:
+                opts.extend(self.extraOpts)
+            self.sourceOpts[key] = opts
+        return self.sourceOpts[key]
+
+    def VerifySig(self, signature_file, signed_file, keyrings=None):
         if not os.access(signature_file, os.F_OK):
             log.err("%s is bad. Can't proceed.\n" % (signature_file))
             return False
@@ -786,22 +982,28 @@ class APTVerifySigs(ExecCmd):
 
         # INFO: Commands can escape and inject. So carefully craft the command
         # Thanks: Bernd Dietzel
+        opts = self._optsFor(keyrings)
+        if opts is None:
+            return False
         gpgvCmd = []
         gpgvCmd.append(self.gpgv)
-        gpgvCmd.extend(self.opts)
+        gpgvCmd.extend(opts)
         gpgvCmd.append(signature_file)
         gpgvCmd.append(signed_file)
         return self._gpgvAccepts(gpgvCmd)
 
-    def VerifyFile(self, signed_file):
+    def VerifyFile(self, signed_file, keyrings=None):
         # Verify a self signed file
         if not os.access(signed_file, os.F_OK):
             log.err("%s is bad. Can't proceed.\n" % (signed_file))
             return False
 
+        opts = self._optsFor(keyrings)
+        if opts is None:
+            return False
         gpgvCmd = []
         gpgvCmd.append(self.gpgv)
-        gpgvCmd.extend(self.opts)
+        gpgvCmd.extend(opts)
         gpgvCmd.append(signed_file)
         return self._gpgvAccepts(gpgvCmd)
 
@@ -824,6 +1026,7 @@ class APTVerifySigs(ExecCmd):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             universal_newlines=True,
+            errors="replace",
         )
         if proc.stderr:
             sys.stderr.write(proc.stderr)
@@ -2057,6 +2260,7 @@ def installer(args):
             self.tempdir = tempfile.gettempdir()
             self.Bool_StrictDebCheck = args.strict_deb_check
             self.extra_keyring = args.extra_keyring
+            self.Bool_NoSignedBy = getattr(args, "no_signed_by", False)
 
             if not os.access(self.tempdir, os.W_OK):
                 log.err(
@@ -2471,6 +2675,10 @@ def installer(args):
                 keyring=InstallerInstance.extra_keyring,
                 Simulate=InstallerInstance.Bool_TestWindows,
             )
+            if InstallerInstance.Bool_NoSignedBy:
+                self.signedByMap = None
+            else:
+                self.signedByMap = aptSignedByMap()
 
             self.lFileList = FileList
             self.lFileList.sort()
@@ -2485,7 +2693,10 @@ def installer(args):
                 if localFile.endswith(".gpg"):
                     log.verbose("%s\n" % (localFile))
                     gpgFile = os.path.abspath(localFile)
-                    if self.AptSecure.VerifySig(gpgFile, gpgFile.rstrip(".gpg")):
+                    if self.AptSecure.VerifySig(
+                        gpgFile, gpgFile.rstrip(".gpg"),
+                        payloadKeyrings(self.signedByMap, gpgFile),
+                    ):
                         self.lVerifiedWhitelist.append(gpgFile)
                         self.lVerifiedWhitelist.append(gpgFile.rstrip(".gpg"))
                         log.verbose("%s is gpg clean\n" %
@@ -2533,7 +2744,9 @@ def installer(args):
                     # TODO any value in parsing multiple header sections?
                     absFile = os.path.abspath(localFile)
                     # File should be self signed, check
-                    if self.AptSecure.VerifyFile(absFile):
+                    if self.AptSecure.VerifyFile(
+                        absFile, payloadKeyrings(self.signedByMap, absFile)
+                    ):
                         log.verbose("%s is gpg clean\n" % (absFile))
                         self.lVerifiedWhitelist.append(absFile)
                         # Parse list of packages and their checksum
@@ -3379,6 +3592,15 @@ def main():
         action="append",
         metavar="PATH",
         default=None,
+    )
+
+    parser_install.add_argument(
+        "--no-signed-by",
+        dest="no_signed_by",
+        help="Do not read Signed-By from this machine's apt sources. "
+        "Verify every repository against trusted.gpg.d and "
+        "--extra-keyring only.",
+        action="store_true",
     )
 
     parser_install.add_argument(
