@@ -112,6 +112,8 @@ class NonFatalInstallTest(unittest.TestCase):
                 mock.patch.object(core, "apt_packages_lock",
                                   os.path.join(self.scratch, "pkgs.lock")), \
                 mock.patch.object(core.APTVerifySigs, "VerifySig",
+                                  return_value=True), \
+                mock.patch.object(core.APTVerifySigs, "VerifyFile",
                                   return_value=True):
             core.installer(self.args())
         final = [d for d in os.listdir(self.scratch)
@@ -153,6 +155,23 @@ class NonFatalInstallTest(unittest.TestCase):
         self.assertIn(PREFIX + "_Release synced.", success)
         self.assertNotIn("_main_i18n_Index synced.", success)
         self.assertNotIn("_main_binary-amd64_Sources synced.", success)
+
+    def test_file_listed_twice_is_synced_once(self):
+        # Debian's InRelease lists each file under SHA256: and SHA512:, so
+        # Packages matches three checksum entries here, counting Release.
+        self.write(PREFIX + "_InRelease", (
+            "Origin: test\n"
+            "SHA256:\n"
+            " %s %d main/binary-amd64/Packages\n"
+            "SHA512:\n"
+            " %s %d main/binary-amd64/Packages\n"
+            % (sha256(PACKAGES), len(PACKAGES),
+               hashlib.sha512(PACKAGES).hexdigest(), len(PACKAGES))
+        ).encode())
+        log, synced = self.run_install()
+        self.assertIn(PREFIX + "_main_binary-amd64_Packages", synced)
+        self.assertEqual(log.text("success").count(
+            PREFIX + "_main_binary-amd64_Packages synced."), 1)
 
     def test_clean_install_prints_no_summary(self):
         os.unlink(os.path.join(self.payload,

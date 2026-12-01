@@ -2863,7 +2863,10 @@ def _installer(args):
             # Below, we loop through both the list's items and match out gpg clean list item's name to be present in
             # lFileList's items
 
-            for whitelist_item in verifiedWhiteList:
+            # A file that matches several checksum entries (SHA256 and SHA512
+            # in one InRelease, or both Release and InRelease) is in the list
+            # once per entry. Sync it once.
+            for whitelist_item in dict.fromkeys(verifiedWhiteList):
                 for final_item in masterList:
                     if whitelist_item == final_item:
                         if self.magic_check_and_uncompress(
