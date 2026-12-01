@@ -2471,7 +2471,10 @@ def installer(args):
                     sys.exit(1)
             elif filename.endswith(apt_bug_file_format):
                 pass
-            elif self.magicMIME.file(archive_file) == "text/plain":
+            # A Release file that starts with "Date:" (Tailscale's does)
+            # looks like a mail header to libmagic: message/rfc822.
+            elif self.magicMIME.file(archive_file) in (
+                "text/plain", "message/rfc822"):
                 txtFile = os.path.join(self.apt_update_final_path, filename)
                 if os.access(self.apt_update_final_path, os.W_OK):
                     shutil.copy(archive_file, txtFile)
