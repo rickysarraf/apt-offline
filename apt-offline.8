@@ -181,6 +181,33 @@ do strict checksum validation for .deb files. Instead, apt-offline copies the .d
 .IP "\fB\-\-install\-src\-path PATH\fP" 10
 Path to filesystem where we want the source packages to be installed to. Default will be a folder in your TEMPDIR.
 
+.IP "\fB\-\-extra\-keyring PATH\fP" 10
+Extra keyring file or directory to verify signatures with. A directory adds only .gpg, .pgp and .asc files. Can be given more than once.
+
+.IP "\fB\-\-no\-signed\-by\fP" 10
+By default, each repository's InRelease or Release.gpg is verified the way apt does it: with the keyring(s) named by that repository's
+.B Signed-By
+(or
+.BR signed-by= )
+option on this machine, plus any
+.BR \-\-extra\-keyring .
+apt-offline asks apt for this with
+.B apt-get --print-uris update
+and
+.BR "apt-get indextargets" .
+A repository without Signed-By is verified against
+.I trusted.gpg.d
+and
+.BR \-\-extra\-keyring ,
+as apt does.
+One apt-offline cannot match to a source here, one whose Signed-By holds fingerprints or an embedded key, or one whose sources disagree on Signed-By, is verified the same way, with a warning.
+If none of a repository's Signed-By keyrings can be loaded, the repository is rejected.
+This option turns the lookup off and verifies every repository against
+.I trusted.gpg.d
+and
+.B \-\-extra\-keyring
+only.
+
 .SS remote [SSH_HOST ...| --hosts-list FILE] [-h] [--update] [--upgrade] [--dist-upgrade] [--install-packages PKG...] [--reboot] [--work-dir DIR | --temp] [--force] [--cache-metadata] [--no-pkg-cache] [--keep-latest [N]] [--clean-remote] [--clean-cache] [--clean-pkg-cache] [--clean-metadata-cache] [--status] [--fetch | --download | --finish-install]
 
 .PP
