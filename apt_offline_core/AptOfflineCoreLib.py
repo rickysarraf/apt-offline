@@ -1119,14 +1119,16 @@ class LockAPT:
 class GenericDownloadFunction:
     def download_from_web(self, url, localFile, download_dir):
         """url = url to fetch
-        localFile = file to save to
+        localFile = file name to save as, inside download_dir
         donwload_dir = download path"""
         block_size = 4096
         i = 0
         counter = 0
         size = 0
 
-        os.chdir(download_dir)
+        # Every download thread shares the process's working directory,
+        # so write to a full path rather than chdir into download_dir.
+        localFile = os.path.join(download_dir, localFile)
         chunked_encoding = False
         try:
             temp = urllib.request.urlopen(url)
@@ -1964,13 +1966,14 @@ def fetcher(args):
                         errlist.append((PackageName, None, 'checksum mismatch'))
                     else:
                         log.success("%s done\n" % PackageName)
-                        FetcherInstance.writeData(pkgFile)
-                        FetcherInstance.writeToCache(pkgFile)
+                        downloaded = os.path.join(Str_DownloadDir, pkgFile)
+                        FetcherInstance.writeData(downloaded)
+                        FetcherInstance.writeToCache(downloaded)
                         FetcherInstance.processBugReports(PackageName)
                         FetcherInstance.updateValue(download_size)
                         if PackageName in list(PackageInstalledVersion.keys()):
                             FetcherInstance.buildChangelog(
-                                pkgFile, PackageInstalledVersion[PackageName]
+                                downloaded, PackageInstalledVersion[PackageName]
                             )
             else:
                 log.msg(
@@ -1990,13 +1993,14 @@ def fetcher(args):
                     errlist.append((PackageName, None, 'checksum mismatch'))
                 else:
                     log.success("%s done\n" % PackageName)
-                    FetcherInstance.writeData(pkgFile)
-                    FetcherInstance.writeToCache(pkgFile)
+                    downloaded = os.path.join(Str_DownloadDir, pkgFile)
+                    FetcherInstance.writeData(downloaded)
+                    FetcherInstance.writeToCache(downloaded)
                     FetcherInstance.processBugReports(PackageName)
                     FetcherInstance.updateValue(download_size)
                     if PackageName in list(PackageInstalledVersion.keys()):
                         FetcherInstance.buildChangelog(
-                            pkgFile, PackageInstalledVersion[PackageName]
+                            downloaded, PackageInstalledVersion[PackageName]
                         )
         else:
 
