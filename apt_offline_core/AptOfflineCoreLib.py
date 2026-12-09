@@ -1953,20 +1953,20 @@ def fetcher(args):
                         "Downloading %s - %s\n"
                         % (PackageName, log.calcSize(download_size / 1024))
                     )
+                    downloaded = os.path.join(Str_DownloadDir, pkgFile)
                     if Bool_Simulate:
-                        log.uris(url, os.path.join(Str_DownloadDir, pkgFile))
+                        log.uris(url, downloaded)
                     elif not FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
                         log.err("Failed to download %s\n" % (PackageName))
                         errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
-                    elif not FetcherInstance.verifyPayloadIntegrity(pkgFile, checksum):
+                    elif not FetcherInstance.verifyPayloadIntegrity(downloaded, checksum):
                         # INFO: A truncated or corrupt download must not reach the
                         # bundle, the cache or the changelog parser.
                         log.err("%s checksum mismatch after download\n" % (pkgFile))
-                        os.unlink(pkgFile)
+                        os.unlink(downloaded)
                         errlist.append((PackageName, None, 'checksum mismatch'))
                     else:
                         log.success("%s done\n" % PackageName)
-                        downloaded = os.path.join(Str_DownloadDir, pkgFile)
                         FetcherInstance.writeData(downloaded)
                         FetcherInstance.writeToCache(downloaded)
                         FetcherInstance.processBugReports(PackageName)
@@ -1980,20 +1980,20 @@ def fetcher(args):
                     "Downloading %s - %s\n"
                     % (PackageName, log.calcSize(download_size / 1024))
                 )
+                downloaded = os.path.join(Str_DownloadDir, pkgFile)
                 if Bool_Simulate:
-                    log.uris(url, os.path.join(Str_DownloadDir, pkgFile))
+                    log.uris(url, downloaded)
                 elif not FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
                     log.err("Failed to download %s\n" % (PackageName))
                     errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
-                elif not FetcherInstance.verifyPayloadIntegrity(pkgFile, checksum):
+                elif not FetcherInstance.verifyPayloadIntegrity(downloaded, checksum):
                     # INFO: A truncated or corrupt download must not reach the
                     # bundle, the cache or the changelog parser.
                     log.err("%s checksum mismatch after download\n" % (pkgFile))
-                    os.unlink(pkgFile)
+                    os.unlink(downloaded)
                     errlist.append((PackageName, None, 'checksum mismatch'))
                 else:
                     log.success("%s done\n" % PackageName)
-                    downloaded = os.path.join(Str_DownloadDir, pkgFile)
                     FetcherInstance.writeData(downloaded)
                     FetcherInstance.writeToCache(downloaded)
                     FetcherInstance.processBugReports(PackageName)
