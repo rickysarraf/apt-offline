@@ -1706,7 +1706,11 @@ def fetcher(args):
                 log.err("Cannot provide changelog feature\n")
                 return False
             else:
-                pkgHandle = DebPackage(pkgPath)
+                try:
+                    pkgHandle = DebPackage(pkgPath)
+                except apt_pkg.Error as e:
+                    log.warn("Cannot read %s for its changelog: %s\n" % (pkgPath, e))
+                    return False
                 for pkgFile in pkgHandle.filelist:
                     if constChangelog in pkgFile:
                         chlogFile = tempfile.NamedTemporaryFile(
@@ -1949,7 +1953,16 @@ def fetcher(args):
                     )
                     if Bool_Simulate:
                         log.uris(url, os.path.join(Str_DownloadDir, pkgFile))
-                    elif FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
+                    elif not FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
+                        log.err("Failed to download %s\n" % (PackageName))
+                        errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
+                    elif not FetcherInstance.verifyPayloadIntegrity(pkgFile, checksum):
+                        # INFO: A truncated or corrupt download must not reach the
+                        # bundle, the cache or the changelog parser.
+                        log.err("%s checksum mismatch after download\n" % (pkgFile))
+                        os.unlink(pkgFile)
+                        errlist.append((PackageName, None, 'checksum mismatch'))
+                    else:
                         log.success("%s done\n" % PackageName)
                         FetcherInstance.writeData(pkgFile)
                         FetcherInstance.writeToCache(pkgFile)
@@ -1959,9 +1972,6 @@ def fetcher(args):
                             FetcherInstance.buildChangelog(
                                 pkgFile, PackageInstalledVersion[PackageName]
                             )
-                    else:
-                        log.err("Failed to download %s\n" % (PackageName))
-                        errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
             else:
                 log.msg(
                     "Downloading %s - %s\n"
@@ -1969,7 +1979,16 @@ def fetcher(args):
                 )
                 if Bool_Simulate:
                     log.uris(url, os.path.join(Str_DownloadDir, pkgFile))
-                elif FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
+                elif not FetcherInstance.download_from_web(url, pkgFile, Str_DownloadDir):
+                    log.err("Failed to download %s\n" % (PackageName))
+                    errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
+                elif not FetcherInstance.verifyPayloadIntegrity(pkgFile, checksum):
+                    # INFO: A truncated or corrupt download must not reach the
+                    # bundle, the cache or the changelog parser.
+                    log.err("%s checksum mismatch after download\n" % (pkgFile))
+                    os.unlink(pkgFile)
+                    errlist.append((PackageName, None, 'checksum mismatch'))
+                else:
                     log.success("%s done\n" % PackageName)
                     FetcherInstance.writeData(pkgFile)
                     FetcherInstance.writeToCache(pkgFile)
@@ -1979,9 +1998,6 @@ def fetcher(args):
                         FetcherInstance.buildChangelog(
                             pkgFile, PackageInstalledVersion[PackageName]
                         )
-                else:
-                    log.err("Failed to download %s\n" % (PackageName))
-                    errlist.append((PackageName, getattr(_errfunc_tls, 'last_errno', None), 'download failed'))
         else:
 
             def DownloadPackages(PackageName, PackageFile):
