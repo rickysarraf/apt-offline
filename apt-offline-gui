@@ -28,6 +28,11 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from apt_offline_gui.AptOfflineQtMain import AptOfflineQtMain
 
 try:
+    import setproctitle
+except ImportError:
+    setproctitle = None
+
+try:
     # This seems to be needed, at least of Debian
     os.putenv('QT_X11_NO_MITSHM', "1")
 except:
@@ -36,6 +41,10 @@ except:
 
 
 if __name__ == "__main__":
+    if setproctitle is not None:
+        proc_title = " ".join(["apt-offline-gui"] + sys.argv[1:])
+        setproctitle.setproctitle(proc_title)
+
     app = QtWidgets.QApplication(sys.argv)
     myapp = AptOfflineQtMain()
     myapp.show()
