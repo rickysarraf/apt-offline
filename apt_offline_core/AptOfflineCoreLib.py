@@ -2271,6 +2271,18 @@ def fetcher(args):
 installNonFatalErrors = []
 
 
+def removeSuffix(name, *suffixes):
+    """Drop each suffix that name ends with, in the order given.
+
+    str.rstrip takes a set of characters, not a suffix, so
+    "Translation-ca.gz".rstrip(".gz") would also eat the "a" and "c".
+    """
+    for suffix in suffixes:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return name
+
+
 def nonFatalError(msg):
     """Report an install error that skips one file but not the install."""
     installNonFatalErrors.append(msg)
@@ -2458,18 +2470,16 @@ def _installer(args):
                     retval = self.decompress_the_file(
                         archive_file, temp_filename, "bzip2"
                     )
-                    filename = filename.rstrip(".bz2")
-                    filename = filename.rstrip(".bzip")
+                    filename = removeSuffix(filename, ".bz2", ".bzip")
                 elif self.magicMIME.file(archive_file) == "application/gzip":
                     retval = self.decompress_the_file(
                         archive_file, temp_filename, "gzip"
                     )
-                    filename = filename.rstrip(".tar.gz")
-                    filename = filename.rstrip(".gz")
+                    filename = removeSuffix(filename, ".tar.gz", ".gz")
                 elif self.magicMIME.file(archive_file) == "application/x-xz":
                     retval = self.decompress_the_file(
                         archive_file, temp_filename, "xz")
-                    filename = filename.rstrip(".xz")
+                    filename = removeSuffix(filename, ".xz")
                 else:
                     log.verbose("No filetype match for %s\n" % (filename))
                     retval = False
