@@ -48,6 +48,11 @@ import sys
 import os
 import requests
 
+try:
+    import setproctitle
+except ImportError:
+    setproctitle = None
+
 FCNTL_LOCK = True
 try:
     import fcntl
@@ -3708,6 +3713,10 @@ def main():
 
     if len(sys.argv) <= 1:
         sys.argv.append("--help")
+
+    if setproctitle is not None:
+        proc_title = " ".join([app_name] + sys.argv[1:])
+        setproctitle.setproctitle(proc_title)
 
     args = parser.parse_args()
 
